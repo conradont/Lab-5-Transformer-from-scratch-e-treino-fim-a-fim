@@ -8,7 +8,7 @@ from typing import Any, List, Tuple
 
 import torch
 from datasets import Dataset, load_dataset
-from transformers import AutoTokenizer
+from transformers import AutoTokenizer, MarianTokenizer
 
 
 def _get_text(row: Any, key: str) -> str:
@@ -21,16 +21,25 @@ def _get_text(row: Any, key: str) -> str:
     raise KeyError(f"Chave '{key}' não encontrada no exemplo do dataset.")
 
 
-def build_tokenizer(model_name: str = "bert-base-multilingual-cased") -> Tuple[Any, int, int, int]:
+def build_tokenizer(model_name: str = "Helsinki-NLP/opus-mt-en-de") -> Tuple[Any, int, int, int]:
     """
-    Tokenizador multilingue + tokens [START] e [EOS] adicionais.
+    Tokenizador do par en-de (Marian, vocabulário menor que BERT multilingue).
+    Tenta AutoTokenizer.from_pretrained("Helsinki-NLP/opus-mt-en-de"); se a versão do
+    transformers não suportar Marian em AutoTokenizer, usa MarianTokenizer no mesmo checkpoint.
     Retorna (tokenizer, start_id, eos_id, pad_id).
     """
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(model_name)
+    except ValueError:
+        tokenizer = MarianTokenizer.from_pretrained(model_name)
     special = {"additional_special_tokens": ["[START]", "[EOS]"]}
-    tokenizer.add_special_tokens(special)
-    start_id = tokenizer.convert_tokens_to_ids("[START]")
-    eos_id = tokenizer.convert_tokens_to_ids("[EOS]")
+    num_added = tokenizer.add_special_tokens(special)
+    if num_added < 2:
+        raise RuntimeError("Falha ao adicionar [START] e [EOS] ao tokenizador.")
+    start_id = int(tokenizer.convert_tokens_to_ids("[START]"))
+    eos_id = int(tokenizer.convert_tokens_to_ids("[EOS]"))
+    if start_id == tokenizer.unk_token_id or eos_id == tokenizer.unk_token_id:
+        raise RuntimeError("[START] ou [EOS] mapearam para UNK; verifique add_special_tokens.")
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.unk_token
     pad_id = int(tokenizer.pad_token_id)
